@@ -25,7 +25,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: nasa-apod-app
-          image: ghcr.io/kevwal1/nasa-apod:4992c1f-hotfix1@sha256:c451e59b1a620844b136297417e0795c73e266ede9bfd9af14ad6041113298d9
+          image: ghcr.io/kevwal1/nasa-apod:0d753a1-navfix1@sha256:99ca0f8a6ede5bc9fb77102b8b76f583cb4711278c4e26a86e85895d97ce8030
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8080
