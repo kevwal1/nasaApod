@@ -237,6 +237,50 @@ def _promote_current_to_yesterday(current: dict) -> dict:
     return promoted
 
 
+def _persist_favorite_image(record: dict) -> None:
+    if record.get("media_type") != "image":
+        record.pop("local_image", None)
+        return
+
+    original_date = record.get("original_date") or record.get("date")
+    if not original_date:
+        return
+
+    ext = ".jpg"
+    if record.get("url"):
+        ext = _image_extension(record["url"])
+
+    relative_path = f"images/favorite-{original_date}{ext}"
+    target_path = _storage_root() / relative_path
+
+    # Prefer copying local slot media to avoid an extra network fetch.
+    source_relative = record.get("local_image")
+    if source_relative:
+        source_path = _storage_root() / source_relative
+        if source_path.exists():
+            try:
+                target_path.write_bytes(source_path.read_bytes())
+                record["local_image"] = relative_path
+                return
+            except OSError:
+                logging.exception("Unable to copy favorite image from local slot for %s", original_date)
+
+    image_url = record.get("url")
+    if not image_url:
+        record.pop("local_image", None)
+        return
+
+    try:
+        resp = requests.get(image_url, timeout=IMAGE_TIMEOUT_SECONDS)
+        resp.raise_for_status()
+        content = resp.content
+        if isinstance(content, (bytes, bytearray)):
+            target_path.write_bytes(content)
+            record["local_image"] = relative_path
+    except (requests.RequestException, OSError):
+        logging.exception("Unable to persist favorite image for %s", original_date)
+
+
 def _sort_date_items(data: dict) -> list:
     return sorted(data.items(), key=lambda item: item[0], reverse=True)
 
@@ -390,6 +434,7 @@ def add_favorite():
             favorite_item = dict(record)
             favorite_item["original_date"] = record.get("date")
             favorite_item["collected_at"] = datetime.utcnow().replace(microsecond=0).isoformat() + "Z"
+            _persist_favorite_image(favorite_item)
             favorites[favorite_item["original_date"]] = favorite_item
             _save_state(current, yesterday, favorites)
     return redirect(_redirect_back())
