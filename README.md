@@ -29,7 +29,7 @@ The development routes are `/` and `/apod/`. Health checks are available at
 
 ## Behavior
 
-- The page includes one portal return action only: a single "Back to App Portal"
+- The page includes one portal return action only: a single "Return to Main Index"
   button styled and positioned to match the Day In History application
   (bottom-right, `portal-theme-button` style).
 - On each page load, the app fetches the latest APOD and stores metadata.

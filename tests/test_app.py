@@ -47,7 +47,7 @@ class NasaApodTests(unittest.TestCase):
                 self.assertEqual(page.status_code, 200)
                 self.assertIn("Test Nebula", page.text)
                 self.assertIn("/shared-style/portal-theme.css", page.text)
-                self.assertIn("Back to App Portal", page.text)
+                self.assertIn("Return to Main Index", page.text)
                 self.assertNotIn("Day In History", page.text)
 
     @patch("app.requests.get")

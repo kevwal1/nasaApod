@@ -74,7 +74,7 @@ Source:
 Navigation controls in the APOD page must follow the Day In History pattern:
 
 - one portal return button only (no additional top navigation links)
-- button text: `Back to App Portal`
+- button text: `Return to Main Index`
 - style: shared `portal-theme-button` treatment
 - location: bottom-right action row with mobile center alignment
 
