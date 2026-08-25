@@ -48,6 +48,7 @@ class NasaApodTests(unittest.TestCase):
                 self.assertIn("Test Nebula", page.text)
                 self.assertIn("/shared-style/portal-theme.css", page.text)
                 self.assertIn("Back to App Portal", page.text)
+                self.assertNotIn("Day In History", page.text)
 
     @patch("app.requests.get")
     def test_fallback_uses_cached_record(self, get):
