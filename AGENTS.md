@@ -78,6 +78,20 @@ Navigation controls in the APOD page must follow the Day In History pattern:
 - style: shared `portal-theme-button` treatment
 - location: bottom-right action row with mobile center alignment
 
+APOD landing layout requirements:
+
+- keep three cards on the main APOD page
+- card 1: main APOD media and explanation
+- card 2: previous-day APOD thumbnail
+- card 3: link to the favorites gallery page
+- keep the return button outside the main APOD content card
+
+Favorites gallery requirements:
+
+- provide a dedicated favorites page route
+- show saved APOD thumbnails
+- clicking a thumbnail loads the selected favorite at full size
+
 ## API Credentials
 
 NASA/API credentials must be provided through runtime configuration or secrets.

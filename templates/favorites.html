@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>APOD Favorites</title>
+  <link rel="stylesheet" href="/shared-style/portal-theme.css">
+  <style>
+    body { min-height: 100vh; }
+    .container {
+      max-width: 1100px;
+      margin: 0 auto;
+      padding: 2.25rem 1.5rem 2.75rem;
+    }
+    h1 {
+      margin: 0 0 1rem;
+      font-size: clamp(2rem, 3vw, 2.6rem);
+      letter-spacing: 0.03em;
+    }
+    .layout {
+      display: grid;
+      grid-template-columns: 1.4fr 1fr;
+      gap: 1rem;
+      align-items: start;
+    }
+    .panel {
+      padding: 1.15rem 1.25rem;
+    }
+    .panel h2 {
+      margin: 0;
+      font-size: 1rem;
+      color: var(--portal-muted);
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+    .selected-card {
+      margin-top: 0.8rem;
+    }
+    .selected-card img {
+      width: 100%;
+      border-radius: 10px;
+      box-shadow: 0 10px 30px rgba(15, 23, 42, 0.8);
+      margin-bottom: 0.7rem;
+    }
+    .selected-title {
+      font-weight: 700;
+      margin-bottom: 0.25rem;
+    }
+    .selected-date {
+      color: var(--portal-muted);
+      margin-bottom: 0.6rem;
+      font-size: 0.9rem;
+    }
+    .selected-explanation {
+      color: #d1d5db;
+      line-height: 1.55;
+    }
+    .thumb-grid {
+      margin-top: 0.8rem;
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(145px, 1fr));
+      gap: 0.75rem;
+    }
+    .thumb-item {
+      text-decoration: none;
+      color: inherit;
+      border: 1px solid rgba(148, 163, 184, 0.3);
+      border-radius: 10px;
+      padding: 0.45rem;
+      background: rgba(15, 23, 42, 0.35);
+      display: block;
+    }
+    .thumb-item img {
+      width: 100%;
+      border-radius: 8px;
+      margin-bottom: 0.45rem;
+    }
+    .thumb-item strong {
+      display: block;
+      font-size: 0.8rem;
+      line-height: 1.2;
+      color: #e5e7eb;
+      margin-bottom: 0.25rem;
+    }
+    .thumb-date {
+      color: var(--portal-muted);
+      font-size: 0.75rem;
+      margin-bottom: 0.45rem;
+    }
+    .thumb-item button {
+      cursor: pointer;
+      border: 0;
+      border-radius: 999px;
+      padding: 0.28rem 0.58rem;
+      font-weight: 700;
+      font-size: 0.73rem;
+      background: #ef4444;
+      color: #ffffff;
+    }
+    .empty-note {
+      margin-top: 0.8rem;
+      border: 1px solid rgba(148, 163, 184, 0.3);
+      border-radius: 10px;
+      padding: 0.7rem;
+      background: rgba(15, 23, 42, 0.35);
+      color: #cbd5e1;
+      font-size: 0.92rem;
+    }
+    .page-actions {
+      display: flex;
+      justify-content: flex-end;
+      margin-top: 1.5rem;
+      gap: 0.6rem;
+      flex-wrap: wrap;
+    }
+    .page-actions a {
+      display: inline-flex;
+      padding: 0.6rem 0.95rem;
+      text-decoration: none;
+    }
+    @media (max-width: 860px) {
+      .layout {
+        grid-template-columns: 1fr;
+      }
+      .page-actions {
+        justify-content: center;
+      }
+    }
+  </style>
+</head>
+<body class="portal-theme-body">
+  <div class="container">
+    <h1>APOD Favorites</h1>
+    <div class="layout">
+      <article class="panel portal-theme-panel">
+        <h2>Selected Favorite</h2>
+        {% if selected %}
+          <div class="selected-card">
+            {% if selected.media_type == "image" %}
+              <img src="{{ selected.display_url or selected.url }}" alt="{{ selected.title }}">
+            {% endif %}
+            <div class="selected-title">{{ selected.title }}</div>
+            <div class="selected-date">{{ selected.date }}</div>
+            <div class="selected-explanation">{{ selected.explanation }}</div>
+          </div>
+        {% else %}
+          <div class="empty-note">No favorites have been saved yet.</div>
+        {% endif %}
+      </article>
+
+      <article class="panel portal-theme-panel">
+        <h2>Saved Thumbnails</h2>
+        {% if favorites %}
+          <div class="thumb-grid">
+            {% for item in favorites %}
+              <div class="thumb-item">
+                <a href="{{ apod_prefix }}/favorites?date={{ item.date }}">
+                  {% if item.media_type == "image" %}
+                    <img src="{{ item.display_url or item.url }}" alt="{{ item.title }}">
+                  {% endif %}
+                  <strong>{{ item.title }}</strong>
+                  <div class="thumb-date">{{ item.date }}</div>
+                </a>
+                <form method="post" action="{{ apod_prefix }}/favorites/{{ item.date }}/delete">
+                  <input type="hidden" name="next" value="{{ apod_prefix }}/favorites">
+                  <button type="submit">Delete</button>
+                </form>
+              </div>
+            {% endfor %}
+          </div>
+        {% else %}
+          <div class="empty-note">Favorite thumbnails will appear here after you save them from the APOD page.</div>
+        {% endif %}
+      </article>
+    </div>
+
+    <div class="page-actions">
+      <a href="{{ apod_prefix }}/" class="portal-theme-button">Back to APOD</a>
+      <a href="/" class="portal-theme-button">Return to Main Index</a>
+    </div>
+  </div>
+</body>
+</html>

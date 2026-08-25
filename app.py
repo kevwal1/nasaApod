@@ -206,6 +206,15 @@ def _favorites_list(store: dict) -> list:
     return [record for _, record in _sort_date_items(store["favorites"])]
 
 
+def _decorate_favorites(records: list, apod_prefix: str) -> list:
+    decorated = []
+    for record in records:
+        item = dict(record)
+        item["display_url"] = _resolve_media_url(item, apod_prefix)
+        decorated.append(item)
+    return decorated
+
+
 @app.get("/storage/<path:filename>")
 @app.get("/apod/storage/<path:filename>")
 def storage_file(filename: str):
@@ -242,6 +251,32 @@ def remove_favorite(date_value: str):
     return redirect(_redirect_back())
 
 
+@app.get("/favorites")
+@app.get("/apod/favorites")
+def favorites_page():
+    apod_prefix = _apod_prefix(request.path)
+    requested_date = request.args.get("date")
+
+    with store_lock:
+        store = _load_store()
+
+    favorites = _decorate_favorites(_favorites_list(store), apod_prefix)
+
+    selected = None
+    if favorites:
+        if requested_date:
+            selected = next((item for item in favorites if item.get("date") == requested_date), None)
+        if not selected:
+            selected = favorites[0]
+
+    return render_template(
+        "favorites.html",
+        favorites=favorites,
+        selected=selected,
+        apod_prefix=apod_prefix,
+    )
+
+
 @app.get("/")
 @app.get("/apod/")
 def apod():
@@ -264,15 +299,16 @@ def apod():
         previous = dict(previous)
         previous["display_url"] = _resolve_media_url(previous, apod_prefix)
 
-    for favorite in favorites:
-        favorite["display_url"] = _resolve_media_url(favorite, apod_prefix)
+    favorites_count = len(favorites)
+    favorites_url = f"{apod_prefix}/favorites" if apod_prefix else "/favorites"
 
     return render_template(
         "index.html",
         error=error,
         data=current,
         previous=previous,
-        favorites=favorites,
+        favorites_count=favorites_count,
+        favorites_url=favorites_url,
         is_favorite=is_favorite,
         apod_prefix=apod_prefix,
     )

@@ -49,6 +49,10 @@ class NasaApodTests(unittest.TestCase):
                 self.assertIn("/shared-style/portal-theme.css", page.text)
                 self.assertIn("Return to Main Index", page.text)
                 self.assertNotIn("Day In History", page.text)
+                self.assertIn("Picture Of The Day", page.text)
+                self.assertIn("Yesterday's Thumbnail", page.text)
+                self.assertIn("Favorites Archive", page.text)
+                self.assertIn("Open Favorites Page", page.text)
 
     @patch("app.requests.get")
     def test_fallback_uses_cached_record(self, get):
@@ -105,8 +109,14 @@ class NasaApodTests(unittest.TestCase):
             follow_redirects=True,
         )
         self.assertEqual(add_response.status_code, 200)
-        self.assertIn("Favorites", add_response.text)
+        self.assertIn("Saved favorites: 1", add_response.text)
         self.assertIn("Remove Favorite", add_response.text)
+
+        favorites_page = self.client.get("/apod/favorites")
+        self.assertEqual(favorites_page.status_code, 200)
+        self.assertIn("APOD Favorites", favorites_page.text)
+        self.assertIn("Favorite Comet", favorites_page.text)
+        self.assertIn("Selected Favorite", favorites_page.text)
 
         remove_response = self.client.post(
             "/apod/favorites/2026-08-24/delete",
@@ -116,6 +126,10 @@ class NasaApodTests(unittest.TestCase):
         self.assertEqual(remove_response.status_code, 200)
         self.assertIn("Add To Favorites", remove_response.text)
         self.assertNotIn("Remove Favorite", remove_response.text)
+
+        favorites_page_after_delete = self.client.get("/apod/favorites")
+        self.assertEqual(favorites_page_after_delete.status_code, 200)
+        self.assertIn("No favorites have been saved yet", favorites_page_after_delete.text)
 
     @patch("app.requests.get", side_effect=requests.RequestException("private detail"))
     def test_api_error_is_safe_for_browser(self, _get):

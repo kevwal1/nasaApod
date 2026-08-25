@@ -12,6 +12,12 @@
       margin: 0 auto;
       padding: 2.25rem 1.5rem 2.75rem;
     }
+    .card-grid {
+      display: grid;
+      grid-template-columns: 1.45fr 1fr;
+      gap: 1rem;
+      align-items: start;
+    }
     h1 {
       margin: 0 0 0.35rem;
       font-size: clamp(2rem, 3vw, 2.6rem);
@@ -24,6 +30,16 @@
     }
     .panel {
       padding: 1.25rem 1.35rem;
+    }
+    .panel h2 {
+      margin: 0;
+      font-size: 1rem;
+      color: var(--portal-muted);
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+    .main-card {
+      grid-row: span 2;
     }
     .media {
       margin: 1rem 0 0.5rem;
@@ -77,57 +93,48 @@
       text-transform: uppercase;
     }
     .previous-card {
-      margin-top: 0.8rem;
-      display: grid;
-      grid-template-columns: minmax(140px, 220px) 1fr;
-      gap: 0.9rem;
-      align-items: center;
+      margin-top: 0.7rem;
     }
     .previous-card img {
       width: 100%;
       height: auto;
       border-radius: 10px;
       object-fit: cover;
+      margin-bottom: 0.55rem;
     }
-    .favorites-grid {
-      margin-top: 0.7rem;
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
-      gap: 0.9rem;
+    .previous-title {
+      font-weight: 700;
+      margin-bottom: 0.25rem;
     }
-    .favorite-item {
+    .previous-meta {
+      color: var(--portal-muted);
+      font-size: 0.85rem;
+    }
+    .favorites-link-card {
+      margin-top: 0;
+    }
+    .favorites-link-card p {
+      margin: 0.75rem 0 1rem;
+      color: #d1d5db;
+      line-height: 1.5;
+    }
+    .favorite-count {
+      color: #f59e0b;
+      font-weight: 700;
+      margin-bottom: 0.75rem;
+    }
+    .favorites-link {
+      display: inline-flex;
+      text-decoration: none;
+      padding: 0.6rem 0.95rem;
+    }
+    .inline-note {
       border: 1px solid rgba(148, 163, 184, 0.3);
       border-radius: 10px;
       padding: 0.6rem;
       background: rgba(15, 23, 42, 0.35);
-    }
-    .favorite-item img {
-      width: 100%;
-      border-radius: 8px;
-      margin-bottom: 0.45rem;
-    }
-    .favorite-title {
-      font-size: 0.84rem;
-      margin-bottom: 0.35rem;
-      color: #e5e7eb;
-    }
-    .favorite-date {
-      font-size: 0.78rem;
-      color: var(--portal-muted);
-      margin-bottom: 0.45rem;
-    }
-    .favorite-item form {
-      margin: 0;
-    }
-    .favorite-item button {
-      cursor: pointer;
-      border: 0;
-      border-radius: 999px;
-      padding: 0.35rem 0.65rem;
-      font-weight: 700;
-      font-size: 0.76rem;
-      background: #ef4444;
-      color: #ffffff;
+      color: #cbd5e1;
+      font-size: 0.9rem;
     }
     .page-actions {
       display: flex;
@@ -140,8 +147,11 @@
       text-decoration: none;
     }
     @media (max-width: 760px) {
-      .previous-card {
+      .card-grid {
         grid-template-columns: 1fr;
+      }
+      .main-card {
+        grid-row: auto;
       }
       .page-actions {
         justify-content: center;
@@ -152,80 +162,71 @@
 <body class="portal-theme-body">
   <div class="container">
     <h1>NASA Astronomy Picture of the Day</h1>
-    <div class="panel portal-theme-panel">
-      {% if error %}
-        <div class="error" role="alert">{{ error }}</div>
-      {% endif %}
+    <div class="card-grid">
+      <article class="panel portal-theme-panel main-card">
+        <h2>Picture Of The Day</h2>
+        {% if error %}
+          <div class="error" role="alert">{{ error }}</div>
+        {% endif %}
 
-      {% if data %}
-        <div class="date">{{ data.date }} — {{ data.title }}</div>
+        {% if data %}
+          <div class="date">{{ data.date }} — {{ data.title }}</div>
 
-        <div class="media">
-          {% if data.media_type == "image" %}
-            <img src="{{ data.display_url or data.url }}" alt="{{ data.title }}">
-          {% elif data.media_type == "video" %}
-            <iframe src="{{ data.url }}" allowfullscreen title="{{ data.title }}"></iframe>
-          {% endif %}
-        </div>
-
-        <div class="actions">
-          {% if not is_favorite %}
-            <form method="post" action="{{ apod_prefix }}/favorites">
-              <input type="hidden" name="date" value="{{ data.date }}">
-              <input type="hidden" name="next" value="{{ request.path }}">
-              <button type="submit">Add To Favorites</button>
-            </form>
-          {% else %}
-            <form method="post" action="{{ apod_prefix }}/favorites/{{ data.date }}/delete">
-              <input type="hidden" name="next" value="{{ request.path }}">
-              <button type="submit" class="delete">Remove Favorite</button>
-            </form>
-          {% endif %}
-        </div>
-
-        <div class="explanation">
-          {{ data.explanation }}
-        </div>
-      {% endif %}
-
-      {% if previous and previous.media_type == "image" %}
-        <div class="section-title">Previous Day Snapshot</div>
-        <div class="previous-card">
-          <a href="{{ previous.display_url or previous.url }}" target="_blank" rel="noopener noreferrer">
-            <img src="{{ previous.display_url or previous.url }}" alt="Previous day: {{ previous.title }}">
-          </a>
-          <div>
-            <div><strong>{{ previous.date }}</strong></div>
-            <div>{{ previous.title }}</div>
+          <div class="media">
+            {% if data.media_type == "image" %}
+              <img src="{{ data.display_url or data.url }}" alt="{{ data.title }}">
+            {% elif data.media_type == "video" %}
+              <iframe src="{{ data.url }}" allowfullscreen title="{{ data.title }}"></iframe>
+            {% endif %}
           </div>
-        </div>
-      {% endif %}
 
-      {% if favorites %}
-        <div class="section-title">Favorites</div>
-        <div class="favorites-grid">
-          {% for favorite in favorites %}
-            <article class="favorite-item">
-              {% if favorite.media_type == "image" %}
-                <a href="{{ favorite.display_url or favorite.url }}" target="_blank" rel="noopener noreferrer">
-                  <img src="{{ favorite.display_url or favorite.url }}" alt="{{ favorite.title }}">
-                </a>
-              {% endif %}
-              <div class="favorite-date">{{ favorite.date }}</div>
-              <div class="favorite-title">{{ favorite.title }}</div>
-              <form method="post" action="{{ apod_prefix }}/favorites/{{ favorite.date }}/delete">
+          <div class="actions">
+            {% if not is_favorite %}
+              <form method="post" action="{{ apod_prefix }}/favorites">
+                <input type="hidden" name="date" value="{{ data.date }}">
                 <input type="hidden" name="next" value="{{ request.path }}">
-                <button type="submit">Delete</button>
+                <button type="submit">Add To Favorites</button>
               </form>
-            </article>
-          {% endfor %}
-        </div>
-      {% endif %}
+            {% else %}
+              <form method="post" action="{{ apod_prefix }}/favorites/{{ data.date }}/delete">
+                <input type="hidden" name="next" value="{{ request.path }}">
+                <button type="submit" class="delete">Remove Favorite</button>
+              </form>
+            {% endif %}
+          </div>
 
-      <div class="page-actions">
-        <a href="/" class="return-button portal-theme-button">Return to Main Index</a>
-      </div>
-      </div>
+          <div class="explanation">
+            {{ data.explanation }}
+          </div>
+        {% endif %}
+      </article>
+
+      <article class="panel portal-theme-panel">
+        <h2>Yesterday's Thumbnail</h2>
+        <div class="previous-card">
+          {% if previous and previous.media_type == "image" %}
+            <a href="{{ previous.display_url or previous.url }}" target="_blank" rel="noopener noreferrer">
+              <img src="{{ previous.display_url or previous.url }}" alt="Previous day: {{ previous.title }}">
+            </a>
+            <div class="previous-title">{{ previous.title }}</div>
+            <div class="previous-meta">{{ previous.date }}</div>
+          {% else %}
+            <div class="inline-note">No previous cached image is available yet.</div>
+          {% endif %}
+        </div>
+      </article>
+
+      <article class="panel portal-theme-panel favorites-link-card">
+        <h2>Favorites Archive</h2>
+        <p>Open a dedicated page with saved favorite APOD thumbnails. Select any item to view it at full size.</p>
+        <div class="favorite-count">Saved favorites: {{ favorites_count }}</div>
+        <a href="{{ favorites_url }}" class="favorites-link portal-theme-button">Open Favorites Page</a>
+      </article>
     </div>
+
+    <div class="page-actions">
+      <a href="/" class="return-button portal-theme-button">Return to Main Index</a>
+    </div>
+  </div>
 </body>
 </html>
