@@ -30,11 +30,16 @@ spec:
           env:
             - name: PORT
               value: "8080"
+            - name: NASA_APOD_STORAGE_DIR
+              value: "/data/apod"
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
               drop:
                 - ALL
+          volumeMounts:
+            - name: apod-storage
+              mountPath: /data/apod
           resources:
             requests:
               cpu: 50m
@@ -56,3 +61,7 @@ spec:
             periodSeconds: 20
             timeoutSeconds: 2
             failureThreshold: 3
+      volumes:
+        - name: apod-storage
+          persistentVolumeClaim:
+            claimName: nasa-apod-storage

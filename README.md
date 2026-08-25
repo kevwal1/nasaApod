@@ -9,6 +9,8 @@ canonical appServer URL `/apod/`.
 - `NASA_API_KEY` optionally supplies a NASA API key. If unset, the application
   uses NASA's rate-limited public `DEMO_KEY`; no credential is required.
 - `NASA_APOD_API_URL` optionally overrides the APOD endpoint for testing.
+- `NASA_APOD_STORAGE_DIR` sets local storage for cached images/metadata and
+  favorites. Default is `/data/apod`.
 
 Do not commit API credentials or `.env` files.
 
@@ -25,6 +27,16 @@ python3 app.py
 The development routes are `/` and `/apod/`. Health checks are available at
 `/healthz` and `/apod/healthz`.
 
+## Behavior
+
+- The page includes links back to appPortal and to Day In History (`/today/`).
+- On each page load, the app fetches the latest APOD and stores metadata.
+- If NASA times out or is unavailable, the app falls back to the most recently
+  cached APOD.
+- Image APOD media is cached to local storage when available.
+- The UI shows a thumbnail card for the previous saved day at the bottom.
+- Users can mark APOD entries as favorites; favorites persist until deleted.
+
 ## Container
 
 ```bash
@@ -37,8 +49,18 @@ The production container runs Gunicorn as numeric UID `10001` on port `8080`.
 ## Kubernetes
 
 Manifests under `k8s/` define an `apps`-namespace Deployment with two replicas,
-a ClusterIP Service, and a standard Kubernetes Ingress for `/apod/` using the
+a ClusterIP Service, a `ReadWriteMany` PVC (`k8s/pvc.yaml`) for APOD/favorites
+storage on `nfs-csi`, and a standard Kubernetes Ingress for `/apod/` using the
 `traefik` IngressClass. Private GHCR images use the existing `ghcr-pull` Secret.
+
+Apply the manifests in this order when creating resources:
+
+```bash
+kubectl apply -f k8s/pvc.yaml
+kubectl apply -f k8s/deployment.yaml
+kubectl apply -f k8s/service.yaml
+kubectl apply -f k8s/ingress.yaml
+```
 
 Production image references must use an immutable Git SHA tag and registry
 digest. The Ingress preserves the `/apod/` prefix; no strip middleware is used.

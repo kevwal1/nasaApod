@@ -12,6 +12,21 @@
       margin: 0 auto;
       padding: 2.25rem 1.5rem 2.75rem;
     }
+    .top-links {
+      display: flex;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+      margin-bottom: 1rem;
+    }
+    .top-links a {
+      text-decoration: none;
+      padding: 0.5rem 0.75rem;
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      border-radius: 8px;
+      color: var(--portal-text);
+      background: rgba(15, 23, 42, 0.35);
+      font-size: 0.92rem;
+    }
     h1 {
       margin: 0 0 0.35rem;
       font-size: clamp(2rem, 3vw, 2.6rem);
@@ -50,10 +65,98 @@
       font-weight: 700;
       margin-top: 0.5rem;
     }
+    .actions {
+      margin: 1rem 0;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.7rem;
+    }
+    .actions button {
+      cursor: pointer;
+      border: 0;
+      border-radius: 999px;
+      padding: 0.5rem 0.95rem;
+      font-weight: 700;
+      background: #f59e0b;
+      color: #111827;
+    }
+    .actions .delete {
+      background: #ef4444;
+      color: #ffffff;
+    }
+    .section-title {
+      margin: 1.6rem 0 0.55rem;
+      color: var(--portal-muted);
+      font-size: 0.92rem;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+    .previous-card {
+      margin-top: 0.8rem;
+      display: grid;
+      grid-template-columns: minmax(140px, 220px) 1fr;
+      gap: 0.9rem;
+      align-items: center;
+    }
+    .previous-card img {
+      width: 100%;
+      height: auto;
+      border-radius: 10px;
+      object-fit: cover;
+    }
+    .favorites-grid {
+      margin-top: 0.7rem;
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+      gap: 0.9rem;
+    }
+    .favorite-item {
+      border: 1px solid rgba(148, 163, 184, 0.3);
+      border-radius: 10px;
+      padding: 0.6rem;
+      background: rgba(15, 23, 42, 0.35);
+    }
+    .favorite-item img {
+      width: 100%;
+      border-radius: 8px;
+      margin-bottom: 0.45rem;
+    }
+    .favorite-title {
+      font-size: 0.84rem;
+      margin-bottom: 0.35rem;
+      color: #e5e7eb;
+    }
+    .favorite-date {
+      font-size: 0.78rem;
+      color: var(--portal-muted);
+      margin-bottom: 0.45rem;
+    }
+    .favorite-item form {
+      margin: 0;
+    }
+    .favorite-item button {
+      cursor: pointer;
+      border: 0;
+      border-radius: 999px;
+      padding: 0.35rem 0.65rem;
+      font-weight: 700;
+      font-size: 0.76rem;
+      background: #ef4444;
+      color: #ffffff;
+    }
+    @media (max-width: 760px) {
+      .previous-card {
+        grid-template-columns: 1fr;
+      }
+    }
   </style>
 </head>
 <body class="portal-theme-body">
   <div class="container">
+    <div class="top-links">
+      <a href="/">Back to App Portal</a>
+      <a href="/today/">Day In History</a>
+    </div>
     <h1>NASA Astronomy Picture of the Day</h1>
     <div class="panel portal-theme-panel">
       {% if error %}
@@ -65,14 +168,63 @@
 
         <div class="media">
           {% if data.media_type == "image" %}
-            <img src="{{ data.url }}" alt="{{ data.title }}">
+            <img src="{{ data.display_url or data.url }}" alt="{{ data.title }}">
           {% elif data.media_type == "video" %}
             <iframe src="{{ data.url }}" allowfullscreen title="{{ data.title }}"></iframe>
           {% endif %}
         </div>
 
+        <div class="actions">
+          {% if not is_favorite %}
+            <form method="post" action="{{ apod_prefix }}/favorites">
+              <input type="hidden" name="date" value="{{ data.date }}">
+              <input type="hidden" name="next" value="{{ request.path }}">
+              <button type="submit">Add To Favorites</button>
+            </form>
+          {% else %}
+            <form method="post" action="{{ apod_prefix }}/favorites/{{ data.date }}/delete">
+              <input type="hidden" name="next" value="{{ request.path }}">
+              <button type="submit" class="delete">Remove Favorite</button>
+            </form>
+          {% endif %}
+        </div>
+
         <div class="explanation">
           {{ data.explanation }}
+        </div>
+      {% endif %}
+
+      {% if previous and previous.media_type == "image" %}
+        <div class="section-title">Previous Day Snapshot</div>
+        <div class="previous-card">
+          <a href="{{ previous.display_url or previous.url }}" target="_blank" rel="noopener noreferrer">
+            <img src="{{ previous.display_url or previous.url }}" alt="Previous day: {{ previous.title }}">
+          </a>
+          <div>
+            <div><strong>{{ previous.date }}</strong></div>
+            <div>{{ previous.title }}</div>
+          </div>
+        </div>
+      {% endif %}
+
+      {% if favorites %}
+        <div class="section-title">Favorites</div>
+        <div class="favorites-grid">
+          {% for favorite in favorites %}
+            <article class="favorite-item">
+              {% if favorite.media_type == "image" %}
+                <a href="{{ favorite.display_url or favorite.url }}" target="_blank" rel="noopener noreferrer">
+                  <img src="{{ favorite.display_url or favorite.url }}" alt="{{ favorite.title }}">
+                </a>
+              {% endif %}
+              <div class="favorite-date">{{ favorite.date }}</div>
+              <div class="favorite-title">{{ favorite.title }}</div>
+              <form method="post" action="{{ apod_prefix }}/favorites/{{ favorite.date }}/delete">
+                <input type="hidden" name="next" value="{{ request.path }}">
+                <button type="submit">Delete</button>
+              </form>
+            </article>
+          {% endfor %}
         </div>
       {% endif %}
       </div>
