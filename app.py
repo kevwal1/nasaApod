@@ -14,7 +14,10 @@ API_KEY = os.getenv("NASA_API_KEY", "DEMO_KEY")
 STORAGE_DIR_ENV = "NASA_APOD_STORAGE_DIR"
 DEFAULT_STORAGE_DIR = "/data/apod"
 FALLBACK_STORAGE_DIR = "/tmp/apod"
-STORE_FILENAME = "apod_store.json"
+CURRENT_META_FILE = "current_apod.json"
+YESTERDAY_META_FILE = "yesterday_apod.json"
+FAVORITES_META_FILE = "favorites.json"
+LEGACY_STORE_FILE = "apod_store.json"
 HTTP_TIMEOUT_SECONDS = 5
 IMAGE_TIMEOUT_SECONDS = 10
 
@@ -47,49 +50,102 @@ def _storage_root() -> Path:
     raise RuntimeError("No writable storage path available for APOD cache")
 
 
-def _store_path() -> Path:
-    return _storage_root() / STORE_FILENAME
+def _meta_path(filename: str) -> Path:
+    return _storage_root() / filename
 
 
-def _empty_store() -> dict:
-    return {
-        "daily": {},
-        "favorites": {},
-    }
-
-
-def _load_store() -> dict:
+def _load_json(path: Path):
+    if not path.exists():
+        return None
     try:
-        store_path = _store_path()
-    except (OSError, RuntimeError):
-        logging.exception("Unable to initialize APOD storage path, using in-memory defaults")
-        return _empty_store()
-
-    if not store_path.exists():
-        return _empty_store()
-
-    try:
-        data = json.loads(store_path.read_text(encoding="utf-8"))
+        return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
-        logging.exception("Unable to load APOD store, starting with an empty store")
-        return _empty_store()
-
-    daily = data.get("daily") if isinstance(data, dict) else None
-    favorites = data.get("favorites") if isinstance(data, dict) else None
-    return {
-        "daily": daily if isinstance(daily, dict) else {},
-        "favorites": favorites if isinstance(favorites, dict) else {},
-    }
+        logging.exception("Unable to load JSON file %s", path)
+        return None
 
 
-def _save_store(data: dict) -> None:
+def _save_json(path: Path, data) -> None:
+    tmp_path = path.with_suffix(".tmp")
+    tmp_path.write_text(json.dumps(data, ensure_ascii=True, indent=2), encoding="utf-8")
+    tmp_path.replace(path)
+
+
+def _load_record(filename: str) -> dict | None:
+    data = _load_json(_meta_path(filename))
+    return data if isinstance(data, dict) else None
+
+
+def _save_record(filename: str, record: dict | None) -> None:
+    path = _meta_path(filename)
+    if record is None:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            logging.exception("Unable to remove record file %s", path)
+        return
+    _save_json(path, record)
+
+
+def _load_favorites() -> dict:
+    data = _load_json(_meta_path(FAVORITES_META_FILE))
+    return data if isinstance(data, dict) else {}
+
+
+def _save_favorites(favorites: dict) -> None:
+    _save_json(_meta_path(FAVORITES_META_FILE), favorites)
+
+
+def _migrate_legacy_store_if_needed() -> None:
+    current_exists = _meta_path(CURRENT_META_FILE).exists()
+    favorites_exists = _meta_path(FAVORITES_META_FILE).exists()
+    legacy_path = _meta_path(LEGACY_STORE_FILE)
+    if (current_exists or favorites_exists) or not legacy_path.exists():
+        return
+
+    legacy = _load_json(legacy_path)
+    if not isinstance(legacy, dict):
+        return
+
+    daily = legacy.get("daily") if isinstance(legacy.get("daily"), dict) else {}
+    sorted_daily = sorted(daily.items(), key=lambda item: item[0], reverse=True)
+
+    current = sorted_daily[0][1] if len(sorted_daily) >= 1 and isinstance(sorted_daily[0][1], dict) else None
+    yesterday = sorted_daily[1][1] if len(sorted_daily) >= 2 and isinstance(sorted_daily[1][1], dict) else None
+
+    favorites = legacy.get("favorites") if isinstance(legacy.get("favorites"), dict) else {}
+    migrated_favorites = {}
+    for key, record in favorites.items():
+        if not isinstance(record, dict):
+            continue
+        item = dict(record)
+        item.setdefault("original_date", item.get("date", key))
+        item.setdefault("collected_at", datetime.utcnow().replace(microsecond=0).isoformat() + "Z")
+        migrated_favorites[item["original_date"]] = item
+
+    _save_record(CURRENT_META_FILE, current)
+    _save_record(YESTERDAY_META_FILE, yesterday)
+    _save_favorites(migrated_favorites)
+
+
+def _load_state() -> tuple[dict | None, dict | None, dict]:
     try:
-        store_path = _store_path()
-        tmp_path = store_path.with_suffix(".tmp")
-        tmp_path.write_text(json.dumps(data, ensure_ascii=True, indent=2), encoding="utf-8")
-        tmp_path.replace(store_path)
+        _migrate_legacy_store_if_needed()
+        current = _load_record(CURRENT_META_FILE)
+        yesterday = _load_record(YESTERDAY_META_FILE)
+        favorites = _load_favorites()
+        return current, yesterday, favorites
     except (OSError, RuntimeError):
-        logging.exception("Unable to persist APOD store")
+        logging.exception("Unable to load APOD state, using empty in-memory defaults")
+        return None, None, {}
+
+
+def _save_state(current: dict | None, yesterday: dict | None, favorites: dict) -> None:
+    try:
+        _save_record(CURRENT_META_FILE, current)
+        _save_record(YESTERDAY_META_FILE, yesterday)
+        _save_favorites(favorites)
+    except (OSError, RuntimeError):
+        logging.exception("Unable to persist APOD state")
 
 
 def _sanitize_apod(raw: dict) -> dict:
@@ -104,6 +160,8 @@ def _sanitize_apod(raw: dict) -> dict:
 
     if not record["date"]:
         record["date"] = datetime.utcnow().date().isoformat()
+
+    record["retrieved_at"] = datetime.utcnow().replace(microsecond=0).isoformat() + "Z"
     return record
 
 
@@ -115,22 +173,28 @@ def _image_extension(image_url: str) -> str:
     return ".jpg"
 
 
-def _cache_image(record: dict) -> None:
+def _remove_slot_images(slot_name: str) -> None:
+    for image_path in (_storage_root() / "images").glob(f"{slot_name}.*"):
+        try:
+            image_path.unlink(missing_ok=True)
+        except OSError:
+            logging.exception("Unable to remove cached slot image %s", image_path)
+
+
+def _write_slot_image(record: dict, slot_name: str) -> None:
+    _remove_slot_images(slot_name)
+    record.pop("local_image", None)
+
     if record.get("media_type") != "image":
         return
 
     image_url = record.get("url")
-    date_value = record.get("date")
-    if not image_url or not date_value:
+    if not image_url:
         return
 
-    images_dir = _storage_root() / "images"
-    filename = f"{date_value}{_image_extension(image_url)}"
-    image_path = images_dir / filename
-
-    if image_path.exists():
-        record["local_image"] = f"images/{filename}"
-        return
+    ext = _image_extension(image_url)
+    relative_path = f"images/{slot_name}{ext}"
+    target_path = _storage_root() / relative_path
 
     try:
         resp = requests.get(image_url, timeout=IMAGE_TIMEOUT_SECONDS)
@@ -138,30 +202,43 @@ def _cache_image(record: dict) -> None:
         content = resp.content
         if not isinstance(content, (bytes, bytearray)):
             return
-        image_path.write_bytes(content)
-        record["local_image"] = f"images/{filename}"
+        target_path.write_bytes(content)
+        record["local_image"] = relative_path
     except (requests.RequestException, OSError):
-        logging.exception("Unable to cache APOD image for %s", date_value)
+        logging.exception("Unable to cache APOD image for slot %s", slot_name)
+
+
+def _promote_current_to_yesterday(current: dict) -> dict:
+    promoted = dict(current)
+
+    current_local = promoted.get("local_image")
+    if not current_local:
+        _remove_slot_images("yesterday")
+        return promoted
+
+    source = _storage_root() / current_local
+    if not source.exists():
+        _remove_slot_images("yesterday")
+        promoted.pop("local_image", None)
+        return promoted
+
+    ext = Path(current_local).suffix.lower() or ".jpg"
+    dest_relative = f"images/yesterday{ext}"
+    dest_path = _storage_root() / dest_relative
+
+    _remove_slot_images("yesterday")
+    try:
+        dest_path.write_bytes(source.read_bytes())
+        promoted["local_image"] = dest_relative
+    except OSError:
+        logging.exception("Unable to promote current APOD image to yesterday slot")
+        promoted.pop("local_image", None)
+
+    return promoted
 
 
 def _sort_date_items(data: dict) -> list:
     return sorted(data.items(), key=lambda item: item[0], reverse=True)
-
-
-def _latest_cached(daily: dict) -> dict | None:
-    if not daily:
-        return None
-    return _sort_date_items(daily)[0][1]
-
-
-def _previous_record(daily: dict, current_date: str | None) -> dict | None:
-    if not current_date:
-        return None
-
-    for date_key, record in _sort_date_items(daily):
-        if date_key < current_date:
-            return record
-    return None
 
 
 def _resolve_media_url(record: dict, apod_prefix: str) -> str | None:
@@ -171,7 +248,7 @@ def _resolve_media_url(record: dict, apod_prefix: str) -> str | None:
     return record.get("url")
 
 
-def _fetch_and_cache_today(store: dict) -> tuple[dict | None, str | None]:
+def _fetch_live_apod() -> tuple[dict | None, str | None]:
     params = {
         "api_key": API_KEY,
     }
@@ -179,16 +256,41 @@ def _fetch_and_cache_today(store: dict) -> tuple[dict | None, str | None]:
     try:
         resp = requests.get(API_URL, params=params, timeout=HTTP_TIMEOUT_SECONDS)
         resp.raise_for_status()
-        current = _sanitize_apod(resp.json())
-        _cache_image(current)
-        store["daily"][current["date"]] = current
-        return current, None
+        record = _sanitize_apod(resp.json())
+        return record, None
     except (requests.RequestException, ValueError):
         logging.exception("Unable to retrieve NASA Astronomy Picture of the Day")
-        cached = _latest_cached(store["daily"])
-        if cached:
-            return cached, "Live NASA data is temporarily unavailable. Showing saved APOD data."
         return None, "NASA's Astronomy Picture of the Day is temporarily unavailable."
+
+
+def _update_daily_records(
+    current: dict | None,
+    yesterday: dict | None,
+    live_record: dict | None,
+) -> tuple[dict | None, dict | None, str | None]:
+    if live_record is None:
+        fallback = current or yesterday
+        if fallback:
+            return current, yesterday, "Live NASA data is temporarily unavailable. Showing saved APOD data."
+        return current, yesterday, "NASA's Astronomy Picture of the Day is temporarily unavailable."
+
+    if current and current.get("date") == live_record.get("date"):
+        updated_current = dict(live_record)
+        _write_slot_image(updated_current, "current")
+        return updated_current, yesterday, None
+
+    updated_yesterday = _promote_current_to_yesterday(current) if current else yesterday
+    updated_current = dict(live_record)
+    _write_slot_image(updated_current, "current")
+    return updated_current, updated_yesterday, None
+
+
+def _decorate_record(record: dict | None, apod_prefix: str) -> dict | None:
+    if not record:
+        return None
+    item = dict(record)
+    item["display_url"] = _resolve_media_url(item, apod_prefix)
+    return item
 
 
 def _apod_prefix(path: str) -> str:
@@ -202,8 +304,8 @@ def _redirect_back() -> str:
     return target
 
 
-def _favorites_list(store: dict) -> list:
-    return [record for _, record in _sort_date_items(store["favorites"])]
+def _favorites_list(favorites: dict) -> list:
+    return [record for _, record in _sort_date_items(favorites)]
 
 
 def _decorate_favorites(records: list, apod_prefix: str) -> list:
@@ -213,6 +315,52 @@ def _decorate_favorites(records: list, apod_prefix: str) -> list:
         item["display_url"] = _resolve_media_url(item, apod_prefix)
         decorated.append(item)
     return decorated
+
+
+def _render_apod_page(active_tab: str, selected_favorite_date: str | None = None):
+    apod_prefix = _apod_prefix(request.path)
+    apod_home = f"{apod_prefix}/" if apod_prefix else "/"
+
+    with store_lock:
+        current, yesterday, favorites = _load_state()
+        live_record, fetch_error = _fetch_live_apod()
+        current, yesterday, state_error = _update_daily_records(current, yesterday, live_record)
+        _save_state(current, yesterday, favorites)
+
+    error = state_error or fetch_error
+    display_current = _decorate_record(current, apod_prefix)
+    display_yesterday = _decorate_record(yesterday, apod_prefix)
+
+    favorites_items = _decorate_favorites(_favorites_list(favorites), apod_prefix)
+    selected_favorite = None
+    if favorites_items:
+        if selected_favorite_date:
+            selected_favorite = next(
+                (item for item in favorites_items if item.get("original_date") == selected_favorite_date),
+                None,
+            )
+        if not selected_favorite:
+            selected_favorite = favorites_items[0]
+
+    is_favorite = bool(
+        display_current
+        and display_current.get("date")
+        and display_current.get("date") in favorites
+    )
+
+    return render_template(
+        "index.html",
+        error=error,
+        data=display_current,
+        previous=display_yesterday,
+        favorites=favorites_items,
+        favorites_count=len(favorites_items),
+        selected_favorite=selected_favorite,
+        is_favorite=is_favorite,
+        apod_prefix=apod_prefix,
+        apod_home=apod_home,
+        active_tab=active_tab,
+    )
 
 
 @app.get("/storage/<path:filename>")
@@ -232,11 +380,18 @@ def healthz():
 def add_favorite():
     date_value = request.form.get("date", "")
     with store_lock:
-        store = _load_store()
-        record = store["daily"].get(date_value)
+        current, yesterday, favorites = _load_state()
+        candidates = [current, yesterday]
+        record = next(
+            (item for item in candidates if item and item.get("date") == date_value),
+            None,
+        )
         if record:
-            store["favorites"][date_value] = record
-            _save_store(store)
+            favorite_item = dict(record)
+            favorite_item["original_date"] = record.get("date")
+            favorite_item["collected_at"] = datetime.utcnow().replace(microsecond=0).isoformat() + "Z"
+            favorites[favorite_item["original_date"]] = favorite_item
+            _save_state(current, yesterday, favorites)
     return redirect(_redirect_back())
 
 
@@ -244,74 +399,28 @@ def add_favorite():
 @app.post("/apod/favorites/<date_value>/delete")
 def remove_favorite(date_value: str):
     with store_lock:
-        store = _load_store()
-        if date_value in store["favorites"]:
-            del store["favorites"][date_value]
-            _save_store(store)
+        current, yesterday, favorites = _load_state()
+        if date_value in favorites:
+            del favorites[date_value]
+            _save_state(current, yesterday, favorites)
     return redirect(_redirect_back())
 
 
 @app.get("/favorites")
 @app.get("/apod/favorites")
 def favorites_page():
-    apod_prefix = _apod_prefix(request.path)
-    requested_date = request.args.get("date")
-
-    with store_lock:
-        store = _load_store()
-
-    favorites = _decorate_favorites(_favorites_list(store), apod_prefix)
-
-    selected = None
-    if favorites:
-        if requested_date:
-            selected = next((item for item in favorites if item.get("date") == requested_date), None)
-        if not selected:
-            selected = favorites[0]
-
-    return render_template(
-        "favorites.html",
-        favorites=favorites,
-        selected=selected,
-        apod_prefix=apod_prefix,
-    )
+    selected_favorite = request.args.get("favorite")
+    return _render_apod_page(active_tab="favorites", selected_favorite_date=selected_favorite)
 
 
 @app.get("/")
 @app.get("/apod/")
 def apod():
-    with store_lock:
-        store = _load_store()
-        current, error = _fetch_and_cache_today(store)
-        _save_store(store)
-
-    apod_prefix = _apod_prefix(request.path)
-
-    previous = _previous_record(store["daily"], current.get("date") if current else None)
-    favorites = _favorites_list(store)
-    is_favorite = bool(current and current.get("date") in store["favorites"])
-
-    if current:
-        current = dict(current)
-        current["display_url"] = _resolve_media_url(current, apod_prefix)
-
-    if previous:
-        previous = dict(previous)
-        previous["display_url"] = _resolve_media_url(previous, apod_prefix)
-
-    favorites_count = len(favorites)
-    favorites_url = f"{apod_prefix}/favorites" if apod_prefix else "/favorites"
-
-    return render_template(
-        "index.html",
-        error=error,
-        data=current,
-        previous=previous,
-        favorites_count=favorites_count,
-        favorites_url=favorites_url,
-        is_favorite=is_favorite,
-        apod_prefix=apod_prefix,
-    )
+    active_tab = request.args.get("tab", "today")
+    if active_tab not in {"today", "yesterday", "favorites"}:
+        active_tab = "today"
+    selected_favorite = request.args.get("favorite")
+    return _render_apod_page(active_tab=active_tab, selected_favorite_date=selected_favorite)
 
 
 if __name__ == "__main__":

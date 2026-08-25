@@ -32,19 +32,21 @@ The development routes are `/` and `/apod/`. Health checks are available at
 - The page includes one portal return action only: a single "Return to Main Index"
   button styled and positioned to match the Day In History application
   (bottom-right, `portal-theme-button` style).
-- The APOD landing page uses three cards:
-  1. Main APOD card with picture/video and explanation text.
-  2. Yesterday card with the previous-day APOD thumbnail.
-  3. Favorites card that links to the dedicated favorites page.
-- The portal return button must stay outside the main APOD content card.
+- The APOD landing page is tabbed with three sections:
+  1. Picture Of The Day tab (main media + explanation).
+  2. Yesterday tab (previous-day APOD thumbnail).
+  3. Favorites tab (saved thumbnails and full-size selection).
+- The portal return button stays outside the tabbed content card.
 - On each page load, the app fetches the latest APOD and stores metadata.
 - If NASA times out or is unavailable, the app falls back to the most recently
   cached APOD.
 - Image APOD media is cached to local storage when available.
-- The UI shows a thumbnail card for the previous saved day in the second card.
-- Users can mark APOD entries as favorites; favorites persist until deleted.
-- The favorites page shows saved thumbnails and loads the selected item at
-  full size.
+- Daily APOD storage keeps only two rotating slots on disk:
+  current APOD and yesterday APOD.
+- When a new day is retrieved, prior current APOD is moved into the yesterday
+  slot and replaced.
+- Favorites are persisted separately and include both the original APOD date
+  and collected timestamp.
 
 ## Container
 

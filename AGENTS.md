@@ -80,17 +80,23 @@ Navigation controls in the APOD page must follow the Day In History pattern:
 
 APOD landing layout requirements:
 
-- keep three cards on the main APOD page
-- card 1: main APOD media and explanation
-- card 2: previous-day APOD thumbnail
-- card 3: link to the favorites gallery page
-- keep the return button outside the main APOD content card
+- use a three-tab layout on the main APOD page
+- tab 1: main APOD media and explanation
+- tab 2: previous-day APOD thumbnail
+- tab 3: favorites thumbnails and selected full-size view
+- keep the return button outside the tab content card
 
 Favorites gallery requirements:
 
-- provide a dedicated favorites page route
-- show saved APOD thumbnails
+- persist favorites separately from daily APOD state
+- store original APOD date and collected timestamp per favorite
 - clicking a thumbnail loads the selected favorite at full size
+
+Daily APOD retention requirements:
+
+- keep only two rotating daily APOD slots in storage
+- maintain one current APOD slot and one yesterday APOD slot
+- when a new day is retrieved, move/replace current into yesterday
 
 ## API Credentials
 
