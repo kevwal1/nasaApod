@@ -1,6 +1,6 @@
 import logging
 import os
-from datetime import datetime, timedelta
+from datetime import datetime
 import json
 from pathlib import Path
 from threading import Lock
@@ -13,19 +13,38 @@ API_URL = os.getenv("NASA_APOD_API_URL", "https://api.nasa.gov/planetary/apod")
 API_KEY = os.getenv("NASA_API_KEY", "DEMO_KEY")
 STORAGE_DIR_ENV = "NASA_APOD_STORAGE_DIR"
 DEFAULT_STORAGE_DIR = "/data/apod"
+FALLBACK_STORAGE_DIR = "/tmp/apod"
 STORE_FILENAME = "apod_store.json"
 HTTP_TIMEOUT_SECONDS = 5
 IMAGE_TIMEOUT_SECONDS = 10
 
 app = Flask(__name__)
 store_lock = Lock()
+_storage_warning_emitted = False
 
 
 def _storage_root() -> Path:
-    storage_root = Path(os.getenv(STORAGE_DIR_ENV, DEFAULT_STORAGE_DIR)).resolve()
-    storage_root.mkdir(parents=True, exist_ok=True)
-    (storage_root / "images").mkdir(parents=True, exist_ok=True)
-    return storage_root
+    global _storage_warning_emitted
+
+    configured_root = Path(os.getenv(STORAGE_DIR_ENV, DEFAULT_STORAGE_DIR)).resolve()
+    candidates = [configured_root, Path(FALLBACK_STORAGE_DIR), Path("/tmp")]
+
+    for storage_root in candidates:
+        try:
+            storage_root.mkdir(parents=True, exist_ok=True)
+            (storage_root / "images").mkdir(parents=True, exist_ok=True)
+            if storage_root != configured_root and not _storage_warning_emitted:
+                logging.warning(
+                    "Configured APOD storage path %s is not writable; using fallback path %s",
+                    configured_root,
+                    storage_root,
+                )
+                _storage_warning_emitted = True
+            return storage_root
+        except OSError:
+            continue
+
+    raise RuntimeError("No writable storage path available for APOD cache")
 
 
 def _store_path() -> Path:
@@ -40,7 +59,12 @@ def _empty_store() -> dict:
 
 
 def _load_store() -> dict:
-    store_path = _store_path()
+    try:
+        store_path = _store_path()
+    except (OSError, RuntimeError):
+        logging.exception("Unable to initialize APOD storage path, using in-memory defaults")
+        return _empty_store()
+
     if not store_path.exists():
         return _empty_store()
 
@@ -59,10 +83,13 @@ def _load_store() -> dict:
 
 
 def _save_store(data: dict) -> None:
-    store_path = _store_path()
-    tmp_path = store_path.with_suffix(".tmp")
-    tmp_path.write_text(json.dumps(data, ensure_ascii=True, indent=2), encoding="utf-8")
-    tmp_path.replace(store_path)
+    try:
+        store_path = _store_path()
+        tmp_path = store_path.with_suffix(".tmp")
+        tmp_path.write_text(json.dumps(data, ensure_ascii=True, indent=2), encoding="utf-8")
+        tmp_path.replace(store_path)
+    except (OSError, RuntimeError):
+        logging.exception("Unable to persist APOD store")
 
 
 def _sanitize_apod(raw: dict) -> dict:

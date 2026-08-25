@@ -53,6 +53,18 @@ a ClusterIP Service, a `ReadWriteMany` PVC (`k8s/pvc.yaml`) for APOD/favorites
 storage on `nfs-csi`, and a standard Kubernetes Ingress for `/apod/` using the
 `traefik` IngressClass. Private GHCR images use the existing `ghcr-pull` Secret.
 
+To reduce APOD API rate-limit failures from `DEMO_KEY`, create a Kubernetes
+Secret with a real NASA API key and apply it before deployment updates:
+
+```bash
+kubectl -n apps create secret generic nasa-apod-api \
+  --from-literal=NASA_API_KEY='YOUR_REAL_NASA_API_KEY' \
+  --dry-run=client -o yaml | kubectl apply -f -
+```
+
+`k8s/secret.example.yaml` is a placeholder template only. Do not commit real
+secret values.
+
 Apply the manifests in this order when creating resources:
 
 ```bash

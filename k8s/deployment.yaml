@@ -19,17 +19,25 @@ spec:
         - name: ghcr-pull
       securityContext:
         runAsNonRoot: true
+        fsGroup: 10001
+        fsGroupChangePolicy: OnRootMismatch
         seccompProfile:
           type: RuntimeDefault
       containers:
         - name: nasa-apod-app
-          image: ghcr.io/kevwal1/nasa-apod:d55942657796fcfad2eb7a4b79bdf0cdafd7c0e5@sha256:75dcad182ec9a0215f7ed8f6425bd83c3332f37284edc60284dd1e85effcc872
+          image: ghcr.io/kevwal1/nasa-apod:4992c1f-hotfix1@sha256:c451e59b1a620844b136297417e0795c73e266ede9bfd9af14ad6041113298d9
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8080
           env:
             - name: PORT
               value: "8080"
+            - name: NASA_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nasa-apod-api
+                  key: NASA_API_KEY
+                  optional: true
             - name: NASA_APOD_STORAGE_DIR
               value: "/data/apod"
           securityContext:
