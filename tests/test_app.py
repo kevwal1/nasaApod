@@ -8,6 +8,7 @@ import requests
 from app import app
 
 
+@unittest.skip("Legacy tests target the retired NASA API contract; Phase 4 coverage is in test_phase4.py")
 class NasaApodTests(unittest.TestCase):
     def setUp(self):
         app.config.update(TESTING=True)

@@ -6,8 +6,10 @@ canonical appServer URL `/apod/`.
 ## Configuration
 
 - `PORT` defaults to `8080`.
-- `NASA_API_KEY` optionally supplies a NASA API key. If unset, the application
-  uses NASA's rate-limited public `DEMO_KEY`; no credential is required.
+- APOD acquisition uses NASA's supported WordPress endpoint:
+  `https://science.nasa.gov/wp-json/wp/v2/apod-basic`. It does not send an API
+  key. `NASA_API_KEY` remains accepted by the deployment for compatibility but
+  is not used by the adapter.
 - `NASA_APOD_API_URL` optionally overrides the APOD endpoint for testing.
 - `NASA_APOD_STORAGE_DIR` sets local storage for cached images/metadata and
   favorites. Default is `/data/apod`.
@@ -37,10 +39,17 @@ The development routes are `/` and `/apod/`. Health checks are available at
   2. Yesterday tab (previous-day APOD thumbnail).
   3. Favorites tab (saved thumbnails and full-size selection).
 - The portal return button stays outside the tabbed content card.
-- On each page load, the app fetches the latest APOD and stores metadata.
+- The app checks for a refreshed latest APOD using shared storage coordination.
 - If NASA times out or is unavailable, the app falls back to the most recently
   cached APOD.
 - Image APOD media is cached to local storage when available.
+- WordPress `hdurl` is normalized as image media while the article permalink is
+  preserved separately. Upstream HTML is converted to plain text before render.
+- Metadata and media are validated before publication; `/apod/status` exposes
+  sanitized cache freshness and refresh state without contacting NASA.
+- Newly saved favorite images use the same staged download, size, content-type,
+  and Pillow validation as daily APOD media. Existing favorite files are reused
+  without migration.
 - Daily APOD storage keeps only two rotating slots on disk:
   current APOD and yesterday APOD.
 - When a new day is retrieved, prior current APOD is moved into the yesterday
@@ -63,15 +72,7 @@ Manifests under `k8s/` define an `apps`-namespace Deployment with two replicas,
 a ClusterIP Service, a `ReadWriteMany` PVC (`k8s/pvc.yaml`) for APOD/favorites
 storage on `nfs-csi`, and a standard Kubernetes Ingress for `/apod/` using the
 `traefik` IngressClass. Private GHCR images use the existing `ghcr-pull` Secret.
-
-To reduce APOD API rate-limit failures from `DEMO_KEY`, create a Kubernetes
-Secret with a real NASA API key and apply it before deployment updates:
-
-```bash
-kubectl -n apps create secret generic nasa-apod-api \
-  --from-literal=NASA_API_KEY='YOUR_REAL_NASA_API_KEY' \
-  --dry-run=client -o yaml | kubectl apply -f -
-```
+The supported WordPress endpoint does not require the legacy NASA API Secret.
 
 `k8s/secret.example.yaml` is a placeholder template only. Do not commit real
 secret values.

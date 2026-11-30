@@ -1,6 +1,10 @@
 import logging
 import os
 from datetime import datetime
+from datetime import date, timedelta, timezone
+import hashlib
+import fcntl
+import tempfile
 import json
 from pathlib import Path
 from threading import Lock
@@ -8,22 +12,30 @@ from urllib.parse import urlparse
 
 from flask import Flask, redirect, render_template, request, send_from_directory, url_for
 import requests
+from nasa_api import AcquisitionError, NasaApodClient, MAX_MEDIA_BYTES
 
-API_URL = os.getenv("NASA_APOD_API_URL", "https://api.nasa.gov/planetary/apod")
-API_KEY = os.getenv("NASA_API_KEY", "DEMO_KEY")
+API_URL = os.getenv("NASA_APOD_API_URL", "https://science.nasa.gov/wp-json/wp/v2/apod-basic")
 STORAGE_DIR_ENV = "NASA_APOD_STORAGE_DIR"
 DEFAULT_STORAGE_DIR = "/data/apod"
 FALLBACK_STORAGE_DIR = "/tmp/apod"
 CURRENT_META_FILE = "current_apod.json"
 YESTERDAY_META_FILE = "yesterday_apod.json"
 FAVORITES_META_FILE = "favorites.json"
+REFRESH_STATE_FILE = "refresh_state.json"
 LEGACY_STORE_FILE = "apod_store.json"
 HTTP_TIMEOUT_SECONDS = 5
 IMAGE_TIMEOUT_SECONDS = 10
+REFRESH_CURRENT_SECONDS = int(os.getenv("NASA_APOD_REFRESH_CURRENT_SECONDS", "3600"))
+REFRESH_STALE_SECONDS = int(os.getenv("NASA_APOD_REFRESH_STALE_SECONDS", "900"))
+REFRESH_FAILURE_SECONDS = int(os.getenv("NASA_APOD_REFRESH_FAILURE_SECONDS", "900"))
+LOCK_TIMEOUT_SECONDS = int(os.getenv("NASA_APOD_LOCK_TIMEOUT_SECONDS", "15"))
 
 app = Flask(__name__)
 store_lock = Lock()
 _storage_warning_emitted = False
+_last_refresh_attempt: str | None = None
+_last_successful_refresh: str | None = None
+_last_refresh_error: str | None = None
 
 
 def _storage_root() -> Path:
@@ -70,6 +82,22 @@ def _save_json(path: Path, data) -> None:
     tmp_path.replace(path)
 
 
+def _shared_refresh_lock():
+    lock_path = _storage_root() / ".refresh.lock"
+    handle = lock_path.open("a+")
+    deadline = datetime.now().timestamp() + LOCK_TIMEOUT_SECONDS
+    while True:
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return handle
+        except BlockingIOError:
+            if datetime.now().timestamp() >= deadline:
+                handle.close()
+                raise TimeoutError("APOD refresh lock acquisition timed out")
+            import time
+            time.sleep(0.05)
+
+
 def _load_record(filename: str) -> dict | None:
     data = _load_json(_meta_path(filename))
     return data if isinstance(data, dict) else None
@@ -93,6 +121,15 @@ def _load_favorites() -> dict:
 
 def _save_favorites(favorites: dict) -> None:
     _save_json(_meta_path(FAVORITES_META_FILE), favorites)
+
+
+def _refresh_state() -> dict:
+    value = _load_json(_meta_path(REFRESH_STATE_FILE))
+    return value if isinstance(value, dict) else {}
+
+
+def _save_refresh_state(state: dict) -> None:
+    _save_json(_meta_path(REFRESH_STATE_FILE), state)
 
 
 def _migrate_legacy_store_if_needed() -> None:
@@ -148,6 +185,19 @@ def _save_state(current: dict | None, yesterday: dict | None, favorites: dict) -
         logging.exception("Unable to persist APOD state")
 
 
+def _save_state_coordinated(current, yesterday, favorites) -> None:
+    try:
+        lock = _shared_refresh_lock()
+    except TimeoutError:
+        logging.warning("APOD state publication skipped because the shared lock is busy")
+        return
+    try:
+        _save_state(current, yesterday, favorites)
+    finally:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+        lock.close()
+
+
 def _sanitize_apod(raw: dict) -> dict:
     record = {
         "date": raw.get("date"),
@@ -181,31 +231,61 @@ def _remove_slot_images(slot_name: str) -> None:
             logging.exception("Unable to remove cached slot image %s", image_path)
 
 
-def _write_slot_image(record: dict, slot_name: str) -> None:
-    _remove_slot_images(slot_name)
+def _download_validated_image(record: dict, filename_prefix: str) -> str | None:
     record.pop("local_image", None)
 
     if record.get("media_type") != "image":
-        return
+        return None
 
     image_url = record.get("url")
     if not image_url:
-        return
+        return None
 
     ext = _image_extension(image_url)
-    relative_path = f"images/{slot_name}{ext}"
-    target_path = _storage_root() / relative_path
+    staged = None
 
     try:
-        resp = requests.get(image_url, timeout=IMAGE_TIMEOUT_SECONDS)
+        resp = requests.get(image_url, timeout=IMAGE_TIMEOUT_SECONDS, stream=True)
         resp.raise_for_status()
-        content = resp.content
-        if not isinstance(content, (bytes, bytearray)):
-            return
-        target_path.write_bytes(content)
-        record["local_image"] = relative_path
+        content_type = (resp.headers.get("Content-Type") or "").split(";", 1)[0].lower()
+        if not content_type.startswith("image/"):
+            raise ValueError("APOD media is not an image")
+        with tempfile.NamedTemporaryFile(dir=_storage_root() / "images", prefix=".stage-", delete=False) as output:
+            staged = Path(output.name)
+            size = 0
+            digest = hashlib.sha256()
+            for chunk in resp.iter_content(64 * 1024):
+                size += len(chunk)
+                if size > MAX_MEDIA_BYTES:
+                    raise ValueError("APOD image exceeded size limit")
+                digest.update(chunk)
+                output.write(chunk)
+        try:
+            from PIL import Image
+            with Image.open(staged) as image:
+                image.verify()
+                if image.width > 10000 or image.height > 10000:
+                    raise ValueError("APOD image dimensions are excessive")
+        except ImportError as exc:
+            raise RuntimeError("Pillow is required for APOD image validation") from exc
+        relative_path = f"images/{filename_prefix}-{digest.hexdigest()[:12]}{ext}"
+        target_path = _storage_root() / relative_path
+        staged.replace(target_path)
+        return relative_path
     except (requests.RequestException, OSError):
-        logging.exception("Unable to cache APOD image for slot %s", slot_name)
+        logging.exception("Unable to cache validated image %s", filename_prefix)
+    except (ValueError, RuntimeError):
+        logging.exception("Unable to validate image %s", filename_prefix)
+    finally:
+        if staged and staged.exists():
+            staged.unlink(missing_ok=True)
+    return None
+
+
+def _write_slot_image(record: dict, slot_name: str) -> None:
+    relative_path = _download_validated_image(record, f"apod-{record['date']}")
+    if relative_path:
+        record["local_image"] = relative_path
 
 
 def _promote_current_to_yesterday(current: dict) -> dict:
@@ -246,39 +326,17 @@ def _persist_favorite_image(record: dict) -> None:
     if not original_date:
         return
 
-    ext = ".jpg"
-    if record.get("url"):
-        ext = _image_extension(record["url"])
-
-    relative_path = f"images/favorite-{original_date}{ext}"
-    target_path = _storage_root() / relative_path
-
     # Prefer copying local slot media to avoid an extra network fetch.
     source_relative = record.get("local_image")
     if source_relative:
         source_path = _storage_root() / source_relative
         if source_path.exists():
-            try:
-                target_path.write_bytes(source_path.read_bytes())
-                record["local_image"] = relative_path
-                return
-            except OSError:
-                logging.exception("Unable to copy favorite image from local slot for %s", original_date)
+            record["local_image"] = source_relative
+            return
 
-    image_url = record.get("url")
-    if not image_url:
-        record.pop("local_image", None)
-        return
-
-    try:
-        resp = requests.get(image_url, timeout=IMAGE_TIMEOUT_SECONDS)
-        resp.raise_for_status()
-        content = resp.content
-        if isinstance(content, (bytes, bytearray)):
-            target_path.write_bytes(content)
-            record["local_image"] = relative_path
-    except (requests.RequestException, OSError):
-        logging.exception("Unable to persist favorite image for %s", original_date)
+    relative_path = _download_validated_image(record, f"favorite-{original_date}")
+    if relative_path:
+        record["local_image"] = relative_path
 
 
 def _sort_date_items(data: dict) -> list:
@@ -286,6 +344,8 @@ def _sort_date_items(data: dict) -> list:
 
 
 def _resolve_media_url(record: dict, apod_prefix: str) -> str | None:
+    if record.get("media_type") == "video" and record.get("video_url"):
+        return record["video_url"]
     local_image = record.get("local_image")
     if local_image:
         return f"{apod_prefix}/storage/{local_image}" if apod_prefix else f"/storage/{local_image}"
@@ -293,17 +353,11 @@ def _resolve_media_url(record: dict, apod_prefix: str) -> str | None:
 
 
 def _fetch_live_apod() -> tuple[dict | None, str | None]:
-    params = {
-        "api_key": API_KEY,
-    }
-
     try:
-        resp = requests.get(API_URL, params=params, timeout=HTTP_TIMEOUT_SECONDS)
-        resp.raise_for_status()
-        record = _sanitize_apod(resp.json())
+        record = NasaApodClient(endpoint=API_URL).latest()
         return record, None
-    except (requests.RequestException, ValueError):
-        logging.exception("Unable to retrieve NASA Astronomy Picture of the Day")
+    except AcquisitionError as exc:
+        logging.warning("APOD acquisition failed category=%s", exc.category)
         return None, "NASA's Astronomy Picture of the Day is temporarily unavailable."
 
 
@@ -327,6 +381,45 @@ def _update_daily_records(
     updated_current = dict(live_record)
     _write_slot_image(updated_current, "current")
     return updated_current, updated_yesterday, None
+
+
+def _cached_record_valid(record: dict | None) -> bool:
+    if not isinstance(record, dict):
+        return False
+    if record.get("title") == "NASA Science" or "nasa-logo@2x.png" in str(record.get("url", "")):
+        return False
+    if record.get("media_type") not in {"image", "video"} or not record.get("date"):
+        return False
+    if record.get("media_type") == "image":
+        local = record.get("local_image")
+        if not local or not (_storage_root() / local).is_file():
+            return False
+    return True
+
+
+def _refresh_due(record: dict | None) -> bool:
+    if not _cached_record_valid(record):
+        return True
+    try:
+        retrieved = datetime.fromisoformat(record["retrieved_at"].replace("Z", "+00:00"))
+    except (KeyError, TypeError, ValueError):
+        return True
+    age = (datetime.now(timezone.utc) - retrieved).total_seconds()
+    refresh_state = _refresh_state()
+    last_attempt = refresh_state.get("last_attempt")
+    if refresh_state.get("last_error") and isinstance(last_attempt, str):
+        try:
+            failure_age = (datetime.now(timezone.utc) - datetime.fromisoformat(last_attempt)).total_seconds()
+            if failure_age < REFRESH_FAILURE_SECONDS:
+                return False
+        except ValueError:
+            pass
+    try:
+        record_date = date.fromisoformat(record["date"])
+    except (KeyError, TypeError, ValueError):
+        return True
+    interval = REFRESH_CURRENT_SECONDS if record_date >= datetime.now(timezone.utc).date() else REFRESH_STALE_SECONDS
+    return age >= interval
 
 
 def _decorate_record(record: dict | None, apod_prefix: str) -> dict | None:
@@ -365,15 +458,64 @@ def _render_apod_page(active_tab: str, selected_favorite_date: str | None = None
     apod_prefix = _apod_prefix(request.path)
     apod_home = f"{apod_prefix}/" if apod_prefix else "/"
 
+    global _last_refresh_attempt, _last_successful_refresh, _last_refresh_error
     with store_lock:
         current, yesterday, favorites = _load_state()
-        live_record, fetch_error = _fetch_live_apod()
-        current, yesterday, state_error = _update_daily_records(current, yesterday, live_record)
-        _save_state(current, yesterday, favorites)
+        did_refresh = False
+        try:
+            shared_lock = _shared_refresh_lock()
+        except TimeoutError:
+            shared_lock = None
+        if shared_lock is None:
+            live_record, fetch_error = None, "Another APOD refresh is in progress. Showing saved APOD data."
+            state_error = None
+        elif not _refresh_due(current):
+            live_record, fetch_error, state_error = current, None, None
+            fcntl.flock(shared_lock.fileno(), fcntl.LOCK_UN)
+            shared_lock.close()
+            shared_lock = None
+        else:
+            try:
+                did_refresh = True
+                _last_refresh_attempt = datetime.now(timezone.utc).isoformat()
+                refresh_state = {"last_attempt": _last_refresh_attempt}
+                _save_refresh_state(refresh_state)
+                live_record, fetch_error = _fetch_live_apod()
+                current, yesterday, state_error = _update_daily_records(current, yesterday, live_record)
+                if did_refresh and live_record and current and _cached_record_valid(current):
+                    expected = date.fromisoformat(current["date"]) - timedelta(days=1)
+                    try:
+                        yesterday = NasaApodClient(endpoint=API_URL).for_date(expected)
+                        _write_slot_image(yesterday, "yesterday")
+                    except AcquisitionError:
+                        logging.warning("APOD yesterday acquisition unavailable date=%s", expected)
+                    _last_successful_refresh = datetime.now(timezone.utc).isoformat()
+                    _last_refresh_error = None
+                    refresh_state.update({"last_success": _last_successful_refresh, "last_error": None})
+                elif live_record is None:
+                    _last_refresh_error = fetch_error
+                    refresh_state["last_error"] = "upstream_unavailable"
+                _save_refresh_state(refresh_state)
+            finally:
+                fcntl.flock(shared_lock.fileno(), fcntl.LOCK_UN)
+                shared_lock.close()
+
+    if not _cached_record_valid(current):
+        current = None
+        if not fetch_error:
+            fetch_error = "No validated APOD is currently available."
+    if yesterday and not _cached_record_valid(yesterday):
+        yesterday = None
+    if current and current.get("date") and yesterday and yesterday.get("date"):
+        expected = date.fromisoformat(current["date"]) - timedelta(days=1)
+        if yesterday["date"] != expected.isoformat():
+            yesterday = None
+    _save_state_coordinated(current, yesterday, favorites)
 
     error = state_error or fetch_error
     display_current = _decorate_record(current, apod_prefix)
     display_yesterday = _decorate_record(yesterday, apod_prefix)
+    stale = bool(current and _refresh_due(current))
 
     favorites_items = _decorate_favorites(_favorites_list(favorites), apod_prefix)
     selected_favorite = None
@@ -404,6 +546,7 @@ def _render_apod_page(active_tab: str, selected_favorite_date: str | None = None
         apod_prefix=apod_prefix,
         apod_home=apod_home,
         active_tab=active_tab,
+        stale=stale,
     )
 
 
@@ -419,24 +562,55 @@ def healthz():
     return {"status": "ok"}, 200
 
 
+@app.get("/status")
+@app.get("/apod/status")
+def status():
+    current, yesterday, _ = _load_state()
+    refresh_state = _refresh_state()
+    current_valid = _cached_record_valid(current)
+    yesterday_valid = _cached_record_valid(yesterday)
+    return {
+        "current_date": current.get("date") if current_valid else None,
+        "yesterday_date": yesterday.get("date") if yesterday_valid else None,
+        "source": current.get("source") if current_valid else None,
+        "last_refresh_attempt": refresh_state.get("last_attempt") or _last_refresh_attempt,
+        "last_successful_refresh": refresh_state.get("last_success") or _last_successful_refresh,
+        "cache_valid": current_valid,
+        "freshness": (
+            "unavailable" if not current_valid else
+            "stale" if _refresh_due(current) else "fresh"
+        ),
+        "failure_category": refresh_state.get("last_error") or _last_refresh_error,
+    }, 200
+
+
 @app.post("/favorites")
 @app.post("/apod/favorites")
 def add_favorite():
     date_value = request.form.get("date", "")
     with store_lock:
-        current, yesterday, favorites = _load_state()
-        candidates = [current, yesterday]
-        record = next(
-            (item for item in candidates if item and item.get("date") == date_value),
-            None,
-        )
-        if record:
-            favorite_item = dict(record)
-            favorite_item["original_date"] = record.get("date")
-            favorite_item["collected_at"] = datetime.utcnow().replace(microsecond=0).isoformat() + "Z"
-            _persist_favorite_image(favorite_item)
-            favorites[favorite_item["original_date"]] = favorite_item
-            _save_state(current, yesterday, favorites)
+        try:
+            shared_lock = _shared_refresh_lock()
+        except TimeoutError:
+            return redirect(_redirect_back())
+        try:
+            current, yesterday, favorites = _load_state()
+            candidates = [current, yesterday]
+            record = next(
+                (item for item in candidates if item and item.get("date") == date_value),
+                None,
+            )
+            if record:
+                favorite_item = dict(record)
+                favorite_item["original_date"] = record.get("date")
+                favorite_item["collected_at"] = datetime.utcnow().replace(microsecond=0).isoformat() + "Z"
+                _persist_favorite_image(favorite_item)
+                if favorite_item.get("media_type") != "image" or favorite_item.get("local_image"):
+                    favorites[favorite_item["original_date"]] = favorite_item
+                    _save_state(current, yesterday, favorites)
+        finally:
+            fcntl.flock(shared_lock.fileno(), fcntl.LOCK_UN)
+            shared_lock.close()
     return redirect(_redirect_back())
 
 
@@ -444,10 +618,18 @@ def add_favorite():
 @app.post("/apod/favorites/<date_value>/delete")
 def remove_favorite(date_value: str):
     with store_lock:
-        current, yesterday, favorites = _load_state()
-        if date_value in favorites:
-            del favorites[date_value]
-            _save_state(current, yesterday, favorites)
+        try:
+            shared_lock = _shared_refresh_lock()
+        except TimeoutError:
+            return redirect(_redirect_back())
+        try:
+            current, yesterday, favorites = _load_state()
+            if date_value in favorites:
+                del favorites[date_value]
+                _save_state(current, yesterday, favorites)
+        finally:
+            fcntl.flock(shared_lock.fileno(), fcntl.LOCK_UN)
+            shared_lock.close()
     return redirect(_redirect_back())
 
 
