@@ -11,13 +11,12 @@ safe caching, and reliable operation across two Kubernetes replicas.
 
 - Repository: `/home/kevwal/appLearning/nasaApod`
 - Branch: `dev`
-- Last known commit before the current uncommitted Phase 4/5 work:
-  `336d37d` (`Add project status document`)
-- Development version: Phase 4 migration plus Phase 5 regression hardening,
-  implemented locally and uncommitted.
-- Production version at the last verified operational inspection:
-  `ghcr.io/kevwal1/nasa-apod:f15c2b9-tabslots2@sha256:39655f...`
-- Production deployment was not changed by the current work.
+- Development commits: `11841ef` (`Migrate APOD to supported NASA API and
+  harden cache`) and `31865ac` (`Pin APOD deployment to validated image`),
+  pushed to branch `dev`.
+- Production image: `ghcr.io/kevwal1/nasa-apod:11841ef@sha256:dfc182db4210c493c16a1cf8dcc0c1e6b96d02ba5eea1ee1bc9e4b1e868d68a6`.
+- Production is running the Phase 7 release. The branch has not been merged
+  to `main`.
 
 ## Architecture
 
@@ -102,8 +101,8 @@ Validation completed locally and against the existing cluster without deploying:
 - full test suite, syntax compilation, and diff checks passed.
 
 Phase 6 deployment recommendation was initially **NO-GO**. The final corrective
-actions below are now complete. Deployment remains separately authorized and
-has not occurred.
+actions below were completed, then Phase 7 deployment was separately authorized
+and completed.
 
 ### Phase 6 final corrective actions
 
@@ -230,34 +229,63 @@ The five skipped tests are individually classified as follows:
   mitigation if threat requirements increase.
 - Video-source behavior has deterministic fixture coverage, but the live
   October 16 video record was not rechecked during Phase 5.
-- Production invalid current/yesterday records remain untouched and require a
-  controlled recovery operation.
-- The current working tree is uncommitted.
 - `ruff` validation remains unavailable because the tool is not installed.
 - Pillow 13.0.0 is pinned, compatible with Python 3.12, and was used for the
   validation run. It replaces 11.1.0 in accordance with current Pillow release
   guidance favoring the latest stable line.
 
-## Production deployment status
+## Phase 7 production deployment and recovery
 
-The Phase 4/5 implementation is not deployed. Production remains on the last
-verified immutable image listed above. No Kubernetes resources, production PVC
-files, or Secrets were changed.
+Implemented, built, published, deployed, and verified:
 
-Technical pre-production validation after the final corrective actions is
-**GO**. This is not deployment authorization. Image build/publication,
-controlled cache recovery, and rollout remain separate authorized operations.
+- The validated image was built and pushed under tag `11841ef`; Kubernetes is
+  pinned to the immutable digest shown above.
+- The old Deployment was scaled to zero before the controlled storage backup.
+- Backup archive: `/home/kevwal/backups/nasa-apod/nasa-apod-20261130T2237Z.tar.gz`
+  on `ansible1`; size 548K; SHA-256
+  `ea3ded880532676bf7744d479fedab3f3e0c10726b4cd329cf5d94706b597a09`.
+  It contains the APOD records, favorites metadata, legacy record, and all
+  existing image files. The archive is outside the PVC.
+- Deployment rollout completed with two Ready replicas on worker1 and worker2,
+  zero restarts, and both containers reporting the expected image digest.
+- Controlled recovery occurred through the application on first production
+  request. Current is `2026-11-30 — Supermoon Before Star Cluster`; yesterday
+  is `2026-11-29 — Barnard 68: Dark Molecular Cloud`. Both are image records
+  with validated immutable local media paths.
+- `/apod/healthz` returned `{"status":"ok"}` and `/apod/status` reported a
+  fresh valid cache from `nasa-wordpress-apod-basic`.
+- The public nginx `/apod/` route rendered both APOD records and `Saved
+  favorites: 2`; no `NASA Science` logo content was present.
+- Existing favorites were preserved without rewrite or migration. Their
+  metadata SHA-256 remained `2833d69bb0a14080b7fa1a2a1638d3b402be8e42c761c6fe039a76aa89d10618`;
+  the two image hashes remained `3dce21f15a55757c014930674f5ea84be1aa1a3692c1358b9148529543607771`
+  and `ec68514dc1b910f769f29b4fbe7f01d007c377d109920e382955de5a3c896951`.
+- No application errors or unexpected restarts appeared in the post-rollout
+  log review. The temporary maintenance pod was removed.
 
-Before deployment, verify:
+Rollback: scale the Deployment to zero, verify the PVC remains intact, restore
+the backup only if required, and apply the previous immutable image
+`ghcr.io/kevwal1/nasa-apod:f15c2b9-tabslots2@sha256:39655f...` (the complete
+reference is retained in the deployment history and backup/change record).
+Roll back the application image before considering any data restoration; do
+not recreate or delete the PVC.
 
-1. actual PVC-mounted NFS advisory locking across both pods;
-2. image build and immutable registry digest;
-3. Kubernetes rollout and pod logs;
-4. direct Ingress and nginx `/apod/` routes;
-5. `/apod/healthz` and `/apod/status`;
-6. controlled recovery of invalid current/yesterday records;
-7. dependency installation and lint validation in the production build
-   environment.
+Production deployment status is **GO / successfully deployed**. The release is
+implemented, tested, deployed, and verified. Remaining operational work is
+normal monitoring and separately authorized future promotion from `dev` to
+`main`; no deployment blocker remains from the intentionally deferred Phase 6
+build, cache-recovery, or deployment activities.
+
+## Outstanding tasks and recommended next steps
+
+- Monitor the first normal refresh cycle and retain the external backup until
+  the release is accepted.
+- If required by release policy, separately review and merge `dev` to `main`.
+- Keep the DNS/HTTP time-of-check/time-of-use risk accepted for this low-volume
+  client, or add narrowly scoped egress controls later if threat requirements
+  change. Do not introduce a proxy solely for this release.
+
+Last updated: 2026-11-30
 
 ## Deployment and rollback procedures
 
@@ -284,11 +312,11 @@ records.
 
 - Preserve the recorded successful NFS lock verification and repeat it after
   any PVC/CSI change.
-- Install/run `ruff check .`.
-- Build and validate the container locally; do not publish yet.
-- Review the uncommitted diff and authorize deployment separately.
-- Perform controlled production cache recovery.
-- Deploy only after the above checks pass.
+- Install/run `ruff check .` when the tool is available; its absence was not a
+  release blocker.
+- Monitor the deployed release and retain the verified backup through release
+  acceptance.
+- Review and merge `dev` to `main` only if separately authorized.
 
 ## Last updated
 
