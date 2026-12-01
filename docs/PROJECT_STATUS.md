@@ -285,7 +285,38 @@ build, cache-recovery, or deployment activities.
   client, or add narrowly scoped egress controls later if threat requirements
   change. Do not introduce a proxy solely for this release.
 
-Last updated: 2026-11-30
+## Portal launch and APOD performance investigation
+
+The portal owns the `Open app` controls. Before this change, they were plain
+same-tab anchors with no duplicate-activation protection; rapid activation
+could queue multiple navigation requests, although a single normal click did
+not open a new tab. Launch protection was implemented in `appPortal`, not in
+the APOD application.
+
+The deployed APOD route was measured read-only before the local correction:
+
+- `/apod/`: 1.50–1.82 seconds to first byte across three requests.
+- `/apod/healthz`: 5–9 milliseconds.
+- `/apod/status`: 24–38 milliseconds.
+- Portal `/`: approximately 1 millisecond.
+
+Inspection confirmed a backend performance defect: every fresh APOD page request
+acquired the shared NFS refresh lock and rewrote state files, despite the cache
+being fresh. Fresh reads now bypass the shared lock and coordinated write; the
+lock and synchronous NASA/current-plus-yesterday acquisition remain in place
+when refresh is actually due. Refresh eligibility is rechecked after lock
+acquisition so a waiting replica does not perform a duplicate upstream refresh.
+No background worker, data migration, or production storage change was
+introduced.
+
+The performance correction and regression test are implemented locally in
+`app.py` and `tests/test_routes_phase5.py`; they are not deployed. The complete
+suite ran 16 tests: 16 passed, 5 skipped, and 0 failed. Python and JavaScript
+syntax checks and `git diff --check` passed; Ruff was unavailable. Browser media
+uses immutable content-hash filenames, so unchanged media remains browser
+cacheable. Live image-render timing was not measured with a browser profiler.
+
+Last updated: 2026-12-01
 
 ## Deployment and rollback procedures
 
@@ -320,4 +351,4 @@ records.
 
 ## Last updated
 
-2026-11-30
+2026-12-01

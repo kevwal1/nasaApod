@@ -38,6 +38,12 @@ class RouteRegressionTests(unittest.TestCase):
         self.assertIn("Yesterday APOD", page.text)
         self.assertIn("Saved Favorite", page.text)
 
+    @patch("app._shared_refresh_lock")
+    def test_fresh_page_is_read_only_and_does_not_acquire_refresh_lock(self, lock):
+        response = self.client.get("/apod/")
+        self.assertEqual(response.status_code, 200)
+        lock.assert_not_called()
+
     def test_invalid_yesterday_is_not_rendered(self):
         path = os.path.join(self.storage.name, "yesterday_apod.json")
         with open(path, "w", encoding="utf-8") as stream:

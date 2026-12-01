@@ -462,43 +462,49 @@ def _render_apod_page(active_tab: str, selected_favorite_date: str | None = None
     with store_lock:
         current, yesterday, favorites = _load_state()
         did_refresh = False
-        try:
-            shared_lock = _shared_refresh_lock()
-        except TimeoutError:
-            shared_lock = None
-        if shared_lock is None:
-            live_record, fetch_error = None, "Another APOD refresh is in progress. Showing saved APOD data."
-            state_error = None
-        elif not _refresh_due(current):
+        state_changed = False
+        if not _refresh_due(current):
             live_record, fetch_error, state_error = current, None, None
-            fcntl.flock(shared_lock.fileno(), fcntl.LOCK_UN)
-            shared_lock.close()
-            shared_lock = None
         else:
             try:
-                did_refresh = True
-                _last_refresh_attempt = datetime.now(timezone.utc).isoformat()
-                refresh_state = {"last_attempt": _last_refresh_attempt}
-                _save_refresh_state(refresh_state)
-                live_record, fetch_error = _fetch_live_apod()
-                current, yesterday, state_error = _update_daily_records(current, yesterday, live_record)
-                if did_refresh and live_record and current and _cached_record_valid(current):
-                    expected = date.fromisoformat(current["date"]) - timedelta(days=1)
-                    try:
-                        yesterday = NasaApodClient(endpoint=API_URL).for_date(expected)
-                        _write_slot_image(yesterday, "yesterday")
-                    except AcquisitionError:
-                        logging.warning("APOD yesterday acquisition unavailable date=%s", expected)
-                    _last_successful_refresh = datetime.now(timezone.utc).isoformat()
-                    _last_refresh_error = None
-                    refresh_state.update({"last_success": _last_successful_refresh, "last_error": None})
-                elif live_record is None:
-                    _last_refresh_error = fetch_error
-                    refresh_state["last_error"] = "upstream_unavailable"
-                _save_refresh_state(refresh_state)
-            finally:
-                fcntl.flock(shared_lock.fileno(), fcntl.LOCK_UN)
-                shared_lock.close()
+                shared_lock = _shared_refresh_lock()
+            except TimeoutError:
+                shared_lock = None
+            if shared_lock is None:
+                live_record, fetch_error = None, "Another APOD refresh is in progress. Showing saved APOD data."
+                state_error = None
+            else:
+                try:
+                    # Another replica may have refreshed while this request
+                    # waited. Re-read the shared state before contacting NASA.
+                    current, yesterday, favorites = _load_state()
+                    if not _refresh_due(current):
+                        live_record, fetch_error, state_error = current, None, None
+                    else:
+                        did_refresh = True
+                        state_changed = True
+                        _last_refresh_attempt = datetime.now(timezone.utc).isoformat()
+                        refresh_state = {"last_attempt": _last_refresh_attempt}
+                        _save_refresh_state(refresh_state)
+                        live_record, fetch_error = _fetch_live_apod()
+                        current, yesterday, state_error = _update_daily_records(current, yesterday, live_record)
+                        if did_refresh and live_record and current and _cached_record_valid(current):
+                            expected = date.fromisoformat(current["date"]) - timedelta(days=1)
+                            try:
+                                yesterday = NasaApodClient(endpoint=API_URL).for_date(expected)
+                                _write_slot_image(yesterday, "yesterday")
+                            except AcquisitionError:
+                                logging.warning("APOD yesterday acquisition unavailable date=%s", expected)
+                            _last_successful_refresh = datetime.now(timezone.utc).isoformat()
+                            _last_refresh_error = None
+                            refresh_state.update({"last_success": _last_successful_refresh, "last_error": None})
+                        elif live_record is None:
+                            _last_refresh_error = fetch_error
+                            refresh_state["last_error"] = "upstream_unavailable"
+                        _save_refresh_state(refresh_state)
+                finally:
+                    fcntl.flock(shared_lock.fileno(), fcntl.LOCK_UN)
+                    shared_lock.close()
 
     if not _cached_record_valid(current):
         current = None
@@ -510,7 +516,8 @@ def _render_apod_page(active_tab: str, selected_favorite_date: str | None = None
         expected = date.fromisoformat(current["date"]) - timedelta(days=1)
         if yesterday["date"] != expected.isoformat():
             yesterday = None
-    _save_state_coordinated(current, yesterday, favorites)
+    if state_changed:
+        _save_state_coordinated(current, yesterday, favorites)
 
     error = state_error or fetch_error
     display_current = _decorate_record(current, apod_prefix)
