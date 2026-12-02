@@ -88,3 +88,16 @@ kubectl apply -f k8s/ingress.yaml
 
 Production image references must use an immutable Git SHA tag and registry
 digest. The Ingress preserves the `/apod/` prefix; no strip middleware is used.
+
+## UX standard
+
+Before modifying user-facing functionality, review:
+
+    /home/kevwal/appLearning/app-style/docs/UX_STANDARD.md
+
+NASA APOD is the planned reference implementation: cache-first rendering,
+visible stale content during background refresh, application-local skeletons
+for missing content, and non-blocking NASA acquisition while preserving
+validation, locking, throttling, favorites, current/yesterday semantics, and
+persistent storage. These are documented design requirements; the progressive
+refresh lifecycle is not yet deployed.

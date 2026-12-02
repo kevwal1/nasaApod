@@ -112,3 +112,16 @@ Before committing, inspect status/diff and verify container and Kubernetes
 configuration if changed.
 
 Do not push or merge unless explicitly requested.
+
+## Shared UX standard
+
+Before modifying user-facing functionality, review and follow:
+
+    /home/kevwal/appLearning/app-style/docs/UX_STANDARD.md
+
+Use shared loading, skeleton, status, accessibility, and interaction patterns
+where appropriate. Keep APOD acquisition, cache and persistence policy,
+favorites, locking, throttling, current/yesterday semantics, and domain
+specific error recovery in this application. Existing functionality may adopt
+the standard incrementally; do not redesign unrelated features solely for
+immediate compliance.

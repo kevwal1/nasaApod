@@ -39,6 +39,12 @@ The application keeps the existing three-tab UI:
 
 The shared stylesheet is loaded from `/shared-style/portal-theme.css`.
 
+The authoritative shared application UX standard is
+`/home/kevwal/appLearning/app-style/docs/UX_STANDARD.md`. It is a mandatory
+review requirement before user-facing changes. APOD remains responsible for
+its application shell, data acquisition, cache and persistence policy,
+application-specific states, and domain error recovery.
+
 ## Completed development phases
 
 ### Phase 1 — production failure investigation
@@ -318,6 +324,25 @@ cacheable. Live image-render timing was not measured with a browser profiler.
 
 Last updated: 2026-12-01
 
+## Shared UX standard and reference implementation
+
+The documentation-only UX-1A phase established the shared application UX
+standard and repository responsibilities. The approved APOD design is planned,
+not deployed:
+
+- render fresh validated cached content immediately;
+- preserve stale but usable content during refresh;
+- use local skeletons only for missing regions;
+- keep NASA acquisition out of the initial response path where practical;
+- preserve favorites and existing validation, locking, throttling, storage, and
+  current/yesterday semantics.
+
+Outstanding UX implementation work includes separating fast page rendering
+from refresh acquisition, adding progressive region updates where useful, and
+adopting shared loading/status primitives after they are implemented in
+`app-style`. No application functionality was changed in the documentation
+phase.
+
 ## Deployment and rollback procedures
 
 Deployment should follow the existing Kubernetes-first process:
@@ -351,4 +376,4 @@ records.
 
 ## Last updated
 
-2026-12-01
+2026-12-02
